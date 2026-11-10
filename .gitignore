@@ -1,0 +1,32 @@
+# Secrets
+.env
+*.pem
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Data (raw pulls stay local / in S3, never in git)
+data/
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# Airflow
+airflow/logs/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

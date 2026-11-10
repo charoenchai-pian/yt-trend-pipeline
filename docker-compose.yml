@@ -1,0 +1,24 @@
+# Local infrastructure. Run: docker compose up -d
+# Values come from .env (Compose reads it automatically from this folder).
+services:
+  postgres:
+    image: postgres:16
+    container_name: yt-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432"          # Mac port (5434) : container port
+    volumes:
+      - pgdata:/var/lib/postgresql/data  # data survives container restarts
+      - ./sql/init:/docker-entrypoint-initdb.d:ro  # runs *.sql once, on first start with an empty volume
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
