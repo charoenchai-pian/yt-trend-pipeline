@@ -30,3 +30,6 @@ airflow/logs/
 .DS_Store
 .idea/
 .vscode/
+
+# Logs (launchd daily run)
+logs/
