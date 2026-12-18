@@ -34,3 +34,9 @@ airflow/logs/
 
 # Logs (launchd daily run)
 logs/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Private working notes (kept on this machine only)
+CLAUDE.md

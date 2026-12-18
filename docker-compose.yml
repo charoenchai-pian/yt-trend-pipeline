@@ -20,5 +20,24 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Dashboard (BI tool). Open http://localhost:3000
+  # It connects to Postgres as the read-only user from scripts/create_metabase_user.sh,
+  # using host "postgres" (the service name above) and port 5432 inside the Docker network.
+  metabase:
+    image: metabase/metabase:v0.66.1.2
+    container_name: yt-metabase
+    ports:
+      - "127.0.0.1:3000:3000"            # only this Mac can open it
+    environment:
+      MB_DB_FILE: /metabase-data/metabase.db   # Metabase's own settings (users, dashboards)
+      JAVA_TIMEZONE: Asia/Bangkok
+    volumes:
+      - metabase-data:/metabase-data      # dashboards survive container restarts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  metabase-data:

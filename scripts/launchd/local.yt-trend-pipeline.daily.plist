@@ -3,7 +3,7 @@
 <!--
   Runs the daily pipeline at 15:30 Thai time (after the YouTube quota resets at ~15:00).
   If the Mac is asleep at 15:30, launchd runs the job as soon as it wakes up.
-  Install:   scripts/launchd/install.sh
+  Install:   scripts/launchd/install.sh  (it replaces __PROJECT_DIR__ with this folder)
   Logs:      logs/daily.log
 -->
 <plist version="1.0">
@@ -12,11 +12,11 @@
     <string>local.yt-trend-pipeline.daily</string>
 
     <key>WorkingDirectory</key>
-    <string>/Users/charoenchaipianphanitporn/intern/yt-trend-pipeline</string>
+    <string>__PROJECT_DIR__</string>
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/charoenchaipianphanitporn/intern/yt-trend-pipeline/.venv/bin/python</string>
+        <string>__PROJECT_DIR__/.venv/bin/python</string>
         <string>-m</string>
         <string>src.run_daily</string>
     </array>
@@ -30,8 +30,8 @@
     </dict>
 
     <key>StandardOutPath</key>
-    <string>/Users/charoenchaipianphanitporn/intern/yt-trend-pipeline/logs/daily.log</string>
+    <string>__PROJECT_DIR__/logs/daily.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/charoenchaipianphanitporn/intern/yt-trend-pipeline/logs/daily.log</string>
+    <string>__PROJECT_DIR__/logs/daily.log</string>
 </dict>
 </plist>

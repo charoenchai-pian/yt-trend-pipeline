@@ -17,7 +17,8 @@ ok = True
 key = os.getenv("YOUTUBE_API_KEY", "")
 resp = requests.get(
     "https://www.googleapis.com/youtube/v3/videos",
-    params={"part": "snippet", "chart": "mostPopular", "regionCode": "TH", "maxResults": 1, "key": key},
+    params={"part": "snippet", "chart": "mostPopular", "regionCode": "TH", "maxResults": 1},
+    headers={"X-goog-api-key": key},  # header, not URL, so the key never shows up in logs
     timeout=15,
 )
 if resp.ok:
