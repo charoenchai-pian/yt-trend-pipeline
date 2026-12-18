@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Data loaded as-is from the YouTube API by src/ingestion/load.py.
+    schema: raw
+    tables:
+      - name: videos
+        description: One row per video (metadata). first_seen_date starts its 14-day tracking window.
+      - name: video_stats
+        description: One row per video per day (views, likes, comments).
+      - name: channel_stats
+        description: One row per channel per day (subscribers, video count, total views).

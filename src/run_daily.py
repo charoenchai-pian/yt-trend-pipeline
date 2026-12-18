@@ -1,24 +1,28 @@
-"""Daily job: extract today's data from YouTube, then load it into Postgres.
+"""Daily job: extract today's data from YouTube, load it into Postgres, then rebuild the dbt models.
 
 launchd runs this every day (see scripts/launchd/). Run by hand from the project root:
     .venv/bin/python -m src.run_daily
     .venv/bin/python -m src.run_daily --skip-search   # rerun without the expensive search
 
-Exit code = the first step that failed (0 = everything ok), so launchd/Airflow can see failures.
+Exit code = the first step that failed (0 = everything ok, 3 = only dbt failed), so launchd/Airflow can see failures.
 """
 import argparse
 import logging
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 import psycopg
+import requests
 from dotenv import load_dotenv
 
 from src.ingestion import extract, load
 
 log = logging.getLogger("run_daily")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def wait_for_db(timeout_s: int = 300) -> bool:
@@ -42,6 +46,21 @@ def wait_for_db(timeout_s: int = 300) -> bool:
             time.sleep(15)
 
 
+def wait_for_network(timeout_s: int = 900) -> bool:
+    """launchd fires right after the Mac wakes, often before Wi-Fi reconnects.
+    This caused 5 missed days, so wait up to 15 minutes for Google to be reachable."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            requests.head("https://www.googleapis.com", timeout=5)  # any HTTP answer means we're online
+            return True
+        except requests.RequestException:
+            if time.monotonic() > deadline:
+                return False
+            log.info("Network not ready yet, waiting 30s...")
+            time.sleep(30)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Daily extract -> load")
     parser.add_argument("--skip-search", action="store_true", help="passed through to extract")
@@ -56,6 +75,9 @@ def main() -> int:
     if not wait_for_db():
         log.error("Postgres is not reachable. Is Docker Desktop running?")
         return 1
+    if not wait_for_network():
+        log.error("No network after 15 minutes; giving up for today")
+        return 1
 
     rc = extract.main(["--skip-search"] if args.skip_search else [])
     if rc != 0:
@@ -63,8 +85,17 @@ def main() -> int:
         return rc
 
     rc = load.main(["--date", today.isoformat()])
-    log.info("=== done (exit %d) ===", rc)
-    return rc
+    if rc != 0:
+        log.error("load failed (exit %d); skipping dbt", rc)
+        return rc
+
+    # Rebuild the dbt models so the marts (and the dashboard) include today's data.
+    result = subprocess.run(["scripts/dbt.sh", "build", "--quiet"], cwd=PROJECT_ROOT)
+    if result.returncode != 0:
+        log.error("dbt build failed (exit %d). Raw data is loaded; rerun scripts/dbt.sh build", result.returncode)
+        return 3
+    log.info("=== done (extract, load, dbt build all ok) ===")
+    return 0
 
 
 if __name__ == "__main__":

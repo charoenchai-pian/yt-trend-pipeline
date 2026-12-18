@@ -1,0 +1,16 @@
+name: yt_trends
+version: "1.0.0"
+profile: yt_trends
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  yt_trends:
+    staging:
+      +schema: staging        # clean, typed copies of raw.* (views: always fresh, no storage)
+      +materialized: view
+    marts:
+      +schema: marts          # tables the dashboard reads (tables: fast to query)
+      +materialized: table

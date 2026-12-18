@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_videos
+    description: One row per video with typed duration, Shorts flag and Thai-title flag.
+    columns:
+      - name: video_id
+        tests: [unique, not_null]
+      - name: channel_id
+        tests: [not_null]
+      - name: first_seen_date
+        tests: [not_null]
+
+  - name: stg_video_stats
+    description: One row per video per day.
+    columns:
+      - name: video_day_id
+        description: video_id + snapshot_date. Unique means reruns never created duplicates.
+        tests: [unique, not_null]
+      - name: video_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_videos')
+                field: video_id
+
+  - name: stg_channel_stats
+    description: One row per channel per day.
+    columns:
+      - name: channel_day_id
+        tests: [unique, not_null]

@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: fct_video_daily
+    description: >
+      One row per video per day with day-over-day growth. views_per_day divides by the real
+      number of days since the previous snapshot, because some collection days are missing.
+    columns:
+      - name: video_day_id
+        tests: [unique, not_null]
+      - name: tracking_day
+        description: 1 = the day the video was first found. Tracking stops after day 14.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+                quote: false
+      - name: days_since_prev
+        description: 1 on a normal day, 2-5 right after a missed day. NULL on the first snapshot.
+
+  - name: mart_trending
+    description: Videos in the latest snapshot ranked by views gained per day. Feeds the dashboard.
+    columns:
+      - name: video_id
+        tests: [unique, not_null]
+      - name: underdog_score
+        description: Views per day per 1,000 subscribers. High = small channel growing fast.
