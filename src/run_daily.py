@@ -1,4 +1,5 @@
-"""Daily job: extract today's data from YouTube, load it into Postgres, then rebuild the dbt models.
+"""Daily job: extract today's data from YouTube, load it into Postgres, rebuild the dbt models,
+then push alerts to Discord (today's underdogs, or which step failed).
 
 launchd runs this every day (see scripts/launchd/). Run by hand from the project root:
     .venv/bin/python -m src.run_daily
@@ -19,6 +20,7 @@ import psycopg
 import requests
 from dotenv import load_dotenv
 
+from src import alerts
 from src.ingestion import extract, load
 
 log = logging.getLogger("run_daily")
@@ -74,27 +76,38 @@ def main() -> int:
 
     if not wait_for_db():
         log.error("Postgres is not reachable. Is Docker Desktop running?")
+        alerts.send_failure("wait_for_db", 1)
         return 1
     if not wait_for_network():
         log.error("No network after 15 minutes; giving up for today")
-        return 1
+        return 1  # no point alerting: Discord is unreachable too
 
     rc = extract.main(["--skip-search"] if args.skip_search else [])
     if rc != 0:
         log.error("extract failed (exit %d); skipping load", rc)
+        alerts.send_failure("extract", rc)
         return rc
 
     rc = load.main(["--date", today.isoformat()])
     if rc != 0:
         log.error("load failed (exit %d); skipping dbt", rc)
+        alerts.send_failure("load", rc)
         return rc
 
     # Rebuild the dbt models so the marts (and the dashboard) include today's data.
     result = subprocess.run(["scripts/dbt.sh", "build", "--quiet"], cwd=PROJECT_ROOT)
     if result.returncode != 0:
         log.error("dbt build failed (exit %d). Raw data is loaded; rerun scripts/dbt.sh build", result.returncode)
+        alerts.send_failure("dbt build", 3)
         return 3
     log.info("=== done (extract, load, dbt build all ok) ===")
+
+    # Push today's underdogs to Discord. A failed alert must never fail the pipeline itself.
+    try:
+        with alerts.connect() as conn:
+            alerts.send_underdogs(conn)
+    except Exception as exc:
+        log.warning("underdog alert skipped: %s", type(exc).__name__)
     return 0
 
 

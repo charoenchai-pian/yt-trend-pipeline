@@ -28,14 +28,22 @@ flowchart LR
     DBT["dbt<br/>models + tests"]
     MB["Metabase<br/>(read-only user)"]
     NB["Jupyter notebook"]
+    AL["alerts.py<br/>Discord webhook"]
 
     API --> EX --> RAW --> LD --> R
     R --> DBT --> S --> M
     M --> MB
     M --> NB
+    M --> AL
 ```
 
-Every day `src/run_daily.py` waits for Postgres and the network, then runs **extract → load → dbt build**. If any step fails, it exits with a non-zero code.
+Every day `src/run_daily.py` waits for Postgres and the network, then runs **extract → load → dbt build → alert**. If any step fails, it exits with a non-zero code and posts which step failed to Discord.
+
+The dashboard only helps if someone opens it, and most Shorts stop growing within a week. So after each successful run, `src/alerts.py` pushes the day's **underdogs** to Discord: up to 5 videos from channels under 10k subscribers that gain at least 1,000 views/day within their first 3 tracked days (thresholds are set in `.env`). Example from 2026-12-19:
+
+> 🔥 **5 underdog video(s) on 2026-12-19**
+> • Sushi gummy — 85 subs · **6,268 views/day** · day 3
+> • tomato snowball — 6,540 subs · **26,370 views/day** · day 2
 
 ## Tech stack
 
@@ -109,7 +117,10 @@ scripts/dbt.sh build                                    # rebuild models + run t
 # Metabase: http://localhost:3000 → create an admin + API key, add METABASE_API_KEY to .env, then:
 .venv/bin/python scripts/build_dashboard.py
 
-# 5. Schedule daily at 15:30 (macOS)
+# 5. Alerts (optional): put a Discord webhook URL in .env as DISCORD_WEBHOOK_URL
+.venv/bin/python -m src.alerts --dry-run                # preview today's message
+
+# 6. Schedule daily at 15:30 (macOS)
 scripts/launchd/install.sh
 ```
 
@@ -120,7 +131,8 @@ src/
   ingestion/youtube_client.py   API wrapper: header auth, retries with backoff + jitter, quota counting
   ingestion/extract.py          API → data/raw/youtube/<entity>/dt=YYYY-MM-DD/data.json
   ingestion/load.py             raw JSON → raw.* (typed, upserted, one transaction per day)
-  run_daily.py                  daily job: wait for DB + network → extract → load → dbt build
+  run_daily.py                  daily job: wait for DB + network → extract → load → dbt build → alerts
+  alerts.py                     Discord alerts: today's underdogs, or which step failed
 dbt/models/staging/             cleaned views over raw.*
 dbt/models/marts/               fct_video_daily, mart_trending (+ tests in *.yml)
 sql/init/                       raw schema, created on first Postgres start
@@ -133,6 +145,6 @@ legacy/                         the original Colab script this project replaces
 
 - **It runs on a laptop.** launchd only runs while the Mac is on or wakes up. The 5 missed days came from runs that started before Wi-Fi reconnected; the job now waits up to 15 minutes for the network. Next: run on a schedule in the cloud with **GitHub Actions**, store raw files in **AWS S3** (provisioned with Terraform), and move Postgres to a managed service.
 - **Orchestration.** Replace launchd with an **Airflow** DAG (extract → load → dbt) for retries, backfills and run history.
-- **Alerting.** Send a Discord alert when a run fails or the latest snapshot is older than a day.
+- **Alerting gaps.** Discord alerts cover failed runs and underdogs, but a job that never starts (Mac off) sends nothing. Next: a freshness check that runs elsewhere and alerts when the latest snapshot is older than a day.
 - **CI.** GitHub Actions running `ruff`, unit tests for the loaders, and `dbt build` against a throwaway Postgres.
 - **NLP.** Bring back the legacy script's comment analysis (purchase intent, PyThaiNLP + TF-IDF clustering) as a separate task.
