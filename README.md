@@ -87,7 +87,7 @@ The dashboard only helps if someone opens it, and most Shorts stop growing withi
 
 ## Data quality
 
-`scripts/dbt.sh build` runs 19 tests and 1 warning:
+`scripts/dbt.sh build` runs 15 data tests (14 must pass, 1 is a warning):
 
 - `unique` and `not_null` on every grain key (`video_id`, `video_id + snapshot_date`, `channel_id + snapshot_date`)
 - `relationships`: every stats row belongs to a known video
