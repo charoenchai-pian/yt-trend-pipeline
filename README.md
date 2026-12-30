@@ -6,7 +6,7 @@ It started as a one-off Google Colab script (`legacy/`) that estimated growth fr
 
 ![Metabase dashboard](docs/images/dashboard.png)
 
-**Data collected so far:** 30 days (2026-11-14 → 2026-12-18), 3,017 videos, 1,075 channels, 29,398 daily video snapshots.
+**Data collected so far:** 36 days (2026-11-14 → 2026-12-30), 3,653 videos, 1,273 channels, 35,538 daily video snapshots.
 
 ---
 
@@ -15,10 +15,12 @@ It started as a one-off Google Colab script (`legacy/`) that estimated growth fr
 ```mermaid
 flowchart LR
     API["YouTube Data API v3<br/>search · videos · channels"]
-    subgraph Ingestion ["Python ingestion (daily, launchd 15:30)"]
+    subgraph GH ["GitHub Actions (daily, 15:17 Thai time)"]
         EX["extract.py<br/>quota-aware client,<br/>retries + backoff"]
-        RAW[("data/raw/youtube/&lt;entity&gt;/<br/>dt=YYYY-MM-DD/data.json")]
-        LD["load.py<br/>upsert, one transaction"]
+    end
+    RAW[("AWS S3 (private)<br/>raw/youtube/&lt;entity&gt;/<br/>dt=YYYY-MM-DD/data.json")]
+    subgraph Mac ["Laptop (daily, launchd 15:30)"]
+        LD["load.py<br/>loads every missing day,<br/>upsert, one transaction"]
     end
     subgraph PG ["PostgreSQL 16 (Docker)"]
         R["raw.*"]
@@ -37,7 +39,11 @@ flowchart LR
     M --> AL
 ```
 
-Every day `src/run_daily.py` waits for Postgres and the network, then runs **extract → load → dbt build → alert**. If any step fails, it exits with a non-zero code and posts which step failed to Discord.
+**Collection runs in the cloud.** Every day GitHub Actions runs `src/run_cloud.py`, which calls the YouTube API and saves the raw JSON to S3. **Processing runs on the laptop.** `src/run_daily.py` downloads any day Postgres doesn't have yet, then runs **load → dbt build → alert**. If the laptop is off for a week, no data is lost: the next run catches up from S3. If S3 has no data for today, the laptop collects it itself and uploads it.
+
+The split exists because of a real failure: collection used to run only on the laptop, and network problems lost 22–27 December. 
+
+If any step fails, the job exits with a non-zero code and posts which step failed to Discord.
 
 The dashboard only helps if someone opens it, and most Shorts stop growing within a week. So after each successful run, `src/alerts.py` pushes the day's **underdogs** to Discord: up to 5 videos from channels under 10k subscribers that gain at least 1,000 views/day within their first 3 tracked days (thresholds are set in `.env`). Example from 2026-12-19:
 
@@ -50,10 +56,11 @@ The dashboard only helps if someone opens it, and most Shorts stop growing withi
 | Layer | Tools |
 |---|---|
 | Ingestion | Python 3.13, `requests`, `psycopg` 3 |
-| Storage | PostgreSQL 16 in Docker Compose; raw JSON files partitioned by date |
+| Storage | PostgreSQL 16 in Docker Compose; raw JSON in AWS S3, partitioned by date |
+| Cloud access | CloudFormation (`infra/aws.yaml`), GitHub OIDC, least-privilege IAM |
 | Transformation & tests | dbt Core 1.12 (`dbt-postgres`) |
 | Serving | Metabase (dashboard built from code via its API), Jupyter + pandas |
-| Scheduling | macOS `launchd` (runs a missed job when the Mac wakes) |
+| Scheduling | GitHub Actions (collection), macOS `launchd` (processing) |
 
 ## Data model
 
@@ -72,9 +79,11 @@ The dashboard only helps if someone opens it, and most Shorts stop growing withi
 - **14-day tracking window.** Each video is refreshed daily for 14 days after it is first seen, then dropped. `first_seen_date` is never overwritten on upsert (`LEAST(old, new)`).
 - **ELT with a raw zone.** API responses are saved untouched as date-partitioned JSON before loading. A bug in loading or modelling can be fixed and replayed from the files. Past view counts can't be fetched again, so the raw files are the only copy.
 - **Idempotent.** Raw files are written to a temp file and then renamed, so a rerun overwrites rather than appends. Loads are upserts on the natural keys `(video_id, snapshot_date)`, and each day loads in one transaction. Rerunning a day never creates duplicates, and dbt tests check this.
-- **Missing days are handled, not hidden.** Five collection days were missed. `views_per_day` divides by the real number of days since the previous snapshot. For example, 850 views over a 4-day gap is 212.5 per day, not 850.
+- **Missing days are handled, not hidden.** Eleven collection days were missed before collection moved to the cloud. `views_per_day` divides by the real number of days since the previous snapshot. For example, 850 views over a 4-day gap is 212.5 per day, not 850.
 - **Least privilege for BI.** Metabase logs in as a read-only Postgres user that can only `SELECT` from `staging` and `marts`.
-- **Secrets stay out of code.** All credentials live in `.env` (git-ignored). The API key is sent in a header, not the URL, so it never appears in logs.
+- **Tracking without a database.** The cloud job can't reach Postgres, so it works out which videos to follow from the last 17 days of search files in S3. On six test dates this gave exactly the same list as the database query.
+- **No long-lived AWS keys in GitHub.** The workflow gets temporary credentials through OIDC, and only this repo's `main` branch can assume the role. The role can read and write raw files, but not delete them. Bucket versioning keeps overwritten files for 30 days.
+- **Secrets stay out of code.** Local credentials live in `.env` and `~/.aws`, and the cloud job's in GitHub Secrets. The API key is sent in a header, not the URL, so it never appears in logs.
 
 ## What the data shows
 
@@ -122,6 +131,11 @@ scripts/dbt.sh build                                    # rebuild models + run t
 
 # 6. Schedule daily at 15:30 (macOS)
 scripts/launchd/install.sh
+
+# 7. Collect in the cloud (optional): create a CloudFormation stack from infra/aws.yaml (set GitHubSubject to your repo)
+#    GitHub secrets: AWS_ROLE_ARN, YOUTUBE_API_KEY, DISCORD_WEBHOOK_URL · variables: S3_BUCKET, AWS_REGION
+aws configure --profile yt-trend                        # access key of the yt-trend-laptop user
+.venv/bin/python -m src.ingestion.s3_store --push-missing   # after setting S3_BUCKET in .env
 ```
 
 ## Project structure
@@ -131,8 +145,12 @@ src/
   ingestion/youtube_client.py   API wrapper: header auth, retries with backoff + jitter, quota counting
   ingestion/extract.py          API → data/raw/youtube/<entity>/dt=YYYY-MM-DD/data.json
   ingestion/load.py             raw JSON → raw.* (typed, upserted, one transaction per day)
-  run_daily.py                  daily job: wait for DB + network → extract → load → dbt build → alerts
+  ingestion/s3_store.py         copies raw files between data/raw/ and S3
+  run_cloud.py                  cloud job: past searches from S3 → extract → S3
+  run_daily.py                  laptop job: missing days from S3 (or extract) → load → dbt build → alerts
   alerts.py                     Discord alerts: today's underdogs, or which step failed
+.github/workflows/collect.yml   runs the cloud job every day
+infra/aws.yaml                  S3 bucket + IAM as code (CloudFormation)
 dbt/models/staging/             cleaned views over raw.*
 dbt/models/marts/               fct_video_daily, mart_trending (+ tests in *.yml)
 sql/init/                       raw schema, created on first Postgres start
@@ -143,7 +161,8 @@ legacy/                         the original Colab script this project replaces
 
 ## Limitations and next steps
 
-- **It runs on a laptop.** launchd only runs while the Mac is on or wakes up. The 5 missed days came from runs that started before Wi-Fi reconnected; the job now waits up to 15 minutes for the network. Next: run on a schedule in the cloud with **GitHub Actions**, store raw files in **AWS S3** (provisioned with Terraform), and move Postgres to a managed service.
+- **Processing still runs on a laptop.** Collection is in the cloud, but Postgres, dbt and Metabase are not, so the dashboard is only as fresh as the last time the Mac was on. Next: move Postgres to a managed service.
+- **GitHub's schedule is best effort.** Scheduled runs can start late or be skipped. The laptop collects as a fallback; EventBridge + Lambda would be more punctual.
 - **Orchestration.** Replace launchd with an **Airflow** DAG (extract → load → dbt) for retries, backfills and run history.
 - **Alerting gaps.** Discord alerts cover failed runs and underdogs, but a job that never starts (Mac off) sends nothing. Next: a freshness check that runs elsewhere and alerts when the latest snapshot is older than a day.
 - **CI.** GitHub Actions running `ruff`, unit tests for the loaders, and `dbt build` against a throwaway Postgres.
