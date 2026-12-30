@@ -26,6 +26,7 @@ RAW_DIR = Path("data/raw/youtube")
 TH_TZ = ZoneInfo("Asia/Bangkok")
 TRACK_DAYS = 14      # keep refreshing a video's stats for 14 days after we first see it
 DISCOVERY_DAYS = 3   # search only for videos published in the last 3 days
+HISTORY_DAYS = TRACK_DAYS + DISCOVERY_DAYS  # enough past searches to know when a tracked video was first seen
 BATCH_SIZE = 50      # videos.list / channels.list accept at most 50 IDs per call
 
 # Copied from legacy/yt_api_colab.py (the duplicate "อร่อยบอกต่อ" removed: it wasted 400 units/day).
@@ -79,6 +80,22 @@ def tracked_ids_from_db(today: date) -> set[str]:
     return {r[0] for r in rows}
 
 
+def tracked_ids_from_files(today: date) -> set[str]:
+    """Step 2 without a database (cloud runs): work out first-seen dates from past search files.
+
+    Search only finds videos up to DISCOVERY_DAYS old, so a video can show up again a few days after
+    we first saw it. Reading HISTORY_DAYS back, not just TRACK_DAYS, finds the real first day."""
+    first_seen: dict[str, date] = {}
+    for n in range(HISTORY_DAYS, 0, -1):  # oldest first, so setdefault keeps the first sighting
+        day = today - timedelta(days=n)
+        path = raw_path("search", day)
+        if path.exists():
+            for video_id in video_ids_from_search(json.loads(path.read_text("utf-8"))["items"]):
+                first_seen.setdefault(video_id, day)
+    oldest = today - timedelta(days=TRACK_DAYS - 1)
+    return {video_id for video_id, day in first_seen.items() if day >= oldest}
+
+
 def fetch_in_batches(fetch, ids: set[str]) -> list[dict]:
     """Steps 3-4: call fetch() with 50 IDs at a time and combine the results."""
     ids = sorted(ids)  # stable order makes runs easier to compare
@@ -112,7 +129,7 @@ def write_raw(entity: str, today: date, items: list, quota_used: int) -> None:
 
 # ---------- main ----------
 
-def run(client: YouTubeClient, today: date, skip_search: bool) -> None:
+def run(client: YouTubeClient, today: date, skip_search: bool, tracked_from: str = "db") -> None:
     # 1) Discover. Saved right away, so the expensive part survives a later failure.
     if skip_search:
         path = raw_path("search", today)
@@ -126,9 +143,10 @@ def run(client: YouTubeClient, today: date, skip_search: bool) -> None:
     # 2) Tracked set = new videos from today's search + videos still inside the 14-day window.
     #    Today's new videos aren't in the DB yet (load runs after extract), so add them here.
     new_ids = video_ids_from_search(search_results)
-    old_ids = tracked_ids_from_db(today)
+    old_ids = tracked_ids_from_files(today) if tracked_from == "files" else tracked_ids_from_db(today)
     video_ids = new_ids | old_ids
-    log.info("tracking %d videos (%d from search, %d from DB)", len(video_ids), len(new_ids), len(old_ids))
+    log.info("tracking %d videos (%d from search, %d from %s)",
+             len(video_ids), len(new_ids), len(old_ids), tracked_from)
     if not video_ids:
         log.warning("nothing to track today")
         return
@@ -149,15 +167,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Extract YouTube data to data/raw/")
     parser.add_argument("--skip-search", action="store_true",
                         help="don't call search (saves ~4,000 units); reuse today's search file if any")
+    parser.add_argument("--tracked-from", choices=["db", "files"], default="db",
+                        help="where the list of already-tracked videos comes from (files = past search files)")
+    parser.add_argument("--date", type=date.fromisoformat, default=None,
+                        help="snapshot date to file this run under (default: today, Thai time)")
     args = parser.parse_args(argv)  # argv=None means "read the real command line"
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     load_dotenv()
     client = YouTubeClient(os.getenv("YOUTUBE_API_KEY", ""))
-    today = datetime.now(TH_TZ).date()  # snapshot date follows Thai time
+    today = args.date or datetime.now(TH_TZ).date()  # snapshot date follows Thai time
 
     try:
-        run(client, today, args.skip_search)
+        run(client, today, args.skip_search, args.tracked_from)
     except QuotaExceededError as e:
         log.error("%s. Quota resets at midnight Pacific (~15:00 Thai time).", e)
         return 2

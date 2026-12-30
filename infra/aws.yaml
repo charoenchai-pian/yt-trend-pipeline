@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Raw zone for yt-trend-pipeline (private S3 bucket + least-privilege access for GitHub Actions and the laptop)
+
+Parameters:
+  GitHubSubject:
+    Type: String
+    # The only workflow identity allowed in: this repo, main branch. Repos created after 2026-07-15 use
+    # the format with numeric IDs. Check yours with:
+    #   gh api repos/OWNER/REPO/actions/oidc/customization/sub
+    Default: "repo:charoenchai-pian@173254627/yt-trend-pipeline@1502479846:ref:refs/heads/main"
+
+Resources:
+  RawBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain          # past view counts can't be fetched again, so never delete with the stack
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:      # a bad rerun can be undone for 30 days
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+  GitHubOidc:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # Read + write raw files only. No delete, no other AWS service.
+  RawAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt RawBucket.Arn
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: !Sub "${RawBucket.Arn}/raw/*"
+
+  CollectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      ManagedPolicyArns: [!Ref RawAccess]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
+
+  LaptopUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: yt-trend-laptop
+      ManagedPolicyArns: [!Ref RawAccess]
+
+Outputs:
+  BucketName:
+    Description: Put this in .env as S3_BUCKET and in GitHub as the variable S3_BUCKET
+    Value: !Ref RawBucket
+  RoleArn:
+    Description: Put this in GitHub as the secret AWS_ROLE_ARN
+    Value: !GetAtt CollectorRole.Arn

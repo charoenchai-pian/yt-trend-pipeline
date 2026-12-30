@@ -1,6 +1,7 @@
 requests>=2.32
 python-dotenv>=1.0
 psycopg[binary]>=3.2
+boto3>=1.40
 dbt-core==1.12.8
 dbt-postgres==1.11.0
 # notebook exploration (notebooks/explore.ipynb)

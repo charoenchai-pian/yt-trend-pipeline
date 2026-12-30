@@ -98,8 +98,8 @@ def send_underdogs(conn: psycopg.Connection, dry_run: bool = False) -> None:
     send(message, dry_run)
 
 
-def send_failure(step: str, exit_code: int, dry_run: bool = False) -> None:
-    send(f"❌ **yt-trend-pipeline failed** at `{step}` (exit {exit_code}). Check logs/daily.log.", dry_run)
+def send_failure(step: str, exit_code: int, dry_run: bool = False, logs: str = "logs/daily.log") -> None:
+    send(f"❌ **yt-trend-pipeline failed** at `{step}` (exit {exit_code}). Check {logs}.", dry_run)
 
 
 def connect() -> psycopg.Connection:

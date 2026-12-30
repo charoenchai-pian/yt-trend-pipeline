@@ -1,0 +1,5 @@
+# Only what the cloud collection job needs (no dbt, Jupyter or pandas), so it installs in seconds.
+requests>=2.32
+python-dotenv>=1.0
+psycopg[binary]>=3.2
+boto3>=1.40
