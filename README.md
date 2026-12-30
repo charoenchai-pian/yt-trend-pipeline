@@ -89,7 +89,7 @@ The dashboard only helps if someone opens it, and most Shorts stop growing withi
 
 - **Most videos stop growing within a week.** The median video gains about 66 views/day on its 2nd tracked day and **about 1 view/day by day 7**. The top 10% are still gaining about 310 views/day on day 7.
 - **Underdogs exist and are catchable early.** A channel with **131 subscribers** had a video go from 326 views (the day it was found) to 118,000 views a week later, at about 16,600 views/day. The pipeline flagged it on day 2.
-- **Search keywords are very uneven.** "อร่อยบอกต่อ" found 1,482 videos. Others found fewer than 10 but still cost 100 quota units per search, so they are candidates to drop.
+- **Search keywords are very uneven.** "อร่อยบอกต่อ" found 1,815 videos. Others found fewer than 10 but still cost 100 quota units per search, so they are candidates to drop.
 - **"Region = TH" doesn't mean Thai channels.** Most channels report no country. Thai-language titles (99.7% of videos) are a better signal.
 - **View counts sometimes go down.** There were 682 day-over-day drops, most likely YouTube removing invalid views. A strict "views never decrease" test would fail every day, so it is a **warning**, not an error.
 - **Ratios explode on tiny denominators.** Channels with 3–60 subscribers topped the underdog list while gaining only 1–20 views/day. The underdog view now requires at least 500 views/day.
